@@ -1,0 +1,60 @@
+{
+  "expo": {
+    "name": "Kheir",
+    "slug": "kheir-app",
+    "version": "1.0.0",
+    "orientation": "portrait",
+    "icon": "./assets/images/kheir-logo.png",
+    "scheme": "kheir",
+    "userInterfaceStyle": "light",
+    "newArchEnabled": true,
+    "ios": {
+      "supportsTablet": true
+    },
+    "android": {
+      "adaptiveIcon": {
+        "backgroundColor": "#ffffff",
+        "foregroundImage": "./assets/images/kheir-logo.png"
+      },
+      "edgeToEdgeEnabled": true,
+      "softwareKeyboardLayoutMode": "resize",
+      "permissions": [
+        "android.permission.RECORD_AUDIO"
+      ]
+    },
+    "web": {
+      "output": "static",
+      "favicon": "./assets/images/favicon.png"
+    },
+    "plugins": [
+      "expo-router",
+      [
+        "expo-splash-screen",
+        {
+          "image": "./assets/images/kheir-splash-on-white.png",
+          "imageWidth": 280,
+          "resizeMode": "contain",
+          "backgroundColor": "#FFFFFF"
+        }
+      ],
+      "@react-native-community/datetimepicker",
+      [
+        "expo-image-picker",
+        {
+          "photosPermission": "Accès aux photos pour les joindre à la messagerie.",
+          "cameraPermission": "Accès à la caméra pour joindre une photo à la messagerie."
+        }
+      ]
+    ],
+    "experiments": {
+      "typedRoutes": true
+    },
+    "extra": {
+      "router": {},
+      "eas": {
+        "projectId": "6ffd13ea-f5c5-4240-8a5c-4832c9ce94c6"
+      }
+    },
+    "owner": "yaston92"
+  }
+}
