@@ -50,6 +50,13 @@ export function missionRelevanceScore(
   return WEIGHT_KM * normKm + WEIGHT_TIME * normTime;
 }
 
+/** Départage stable : date de début de mission, puis id (sans tenir compte du nom d’association). */
+function compareStartTimeThenId(a: Mission, b: Mission): number {
+  const t = missionStartTimestamp(a) - missionStartTimestamp(b);
+  if (t !== 0) return t;
+  return a.id.localeCompare(b.id);
+}
+
 function compareRelevance(
   a: Mission,
   b: Mission,
@@ -65,7 +72,7 @@ function compareRelevance(
   const sa = missionRelevanceScore(a, kmById.get(a.id), nowMs);
   const sb = missionRelevanceScore(b, kmById.get(b.id), nowMs);
   if (sa !== sb) return sa - sb;
-  return missionStartTimestamp(a) - missionStartTimestamp(b);
+  return compareStartTimeThenId(a, b);
 }
 
 function compareDistance(
@@ -81,11 +88,11 @@ function compareDistance(
   }
   const ka = kmById.get(a.id);
   const kb = kmById.get(b.id);
-  if (ka == null && kb == null) return 0;
+  if (ka == null && kb == null) return compareStartTimeThenId(a, b);
   if (ka == null) return 1;
   if (kb == null) return -1;
   if (ka !== kb) return ka - kb;
-  return missionStartTimestamp(a) - missionStartTimestamp(b);
+  return compareStartTimeThenId(a, b);
 }
 
 function compareDate(
@@ -98,7 +105,7 @@ function compareDate(
     const bm = memberAssociationIds.has(b.associationId);
     if (am !== bm) return am ? -1 : 1;
   }
-  return missionStartTimestamp(a) - missionStartTimestamp(b);
+  return compareStartTimeThenId(a, b);
 }
 
 /**

@@ -1,8 +1,9 @@
-import { router } from 'expo-router';
+import { router, type Href } from 'expo-router';
 import { useEffect, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
+  Image,
   KeyboardAvoidingView,
   Platform,
   ScrollView,
@@ -246,7 +247,14 @@ export default function RegisterScreen() {
     setLoading(false);
 
     if (result.success) {
-      router.replace('/');
+      if ('needsEmailVerification' in result && result.needsEmailVerification) {
+        router.replace({
+          pathname: '/verify-email',
+          params: { email: result.email },
+        } as unknown as Href);
+      } else {
+        router.replace('/');
+      }
     } else {
       Alert.alert('Erreur', result.error ?? "L'inscription a échoué.");
     }
@@ -269,7 +277,13 @@ export default function RegisterScreen() {
         nestedScrollEnabled
       >
         <View style={styles.header}>
-          <Text style={styles.logo}>Kheir</Text>
+          <Image
+            source={require('../assets/images/kheir-wordmark-on-white.png')}
+            style={styles.logoImage}
+            resizeMode="contain"
+            accessibilityRole="header"
+            accessibilityLabel="Kheir"
+          />
           <Text style={styles.subtitle}>Crée ton compte</Text>
         </View>
 
@@ -752,11 +766,12 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     marginBottom: 32,
   },
-  logo: {
-    fontSize: 48,
-    fontWeight: 'bold',
-    color: '#000000',
+  logoImage: {
+    width: '100%',
+    maxWidth: 280,
+    aspectRatio: 1024 / 175,
     marginBottom: 8,
+    backgroundColor: '#ffffff',
   },
   subtitle: {
     fontSize: 18,

@@ -1,3 +1,4 @@
+import { Ionicons } from '@expo/vector-icons';
 import DateTimePicker from '@react-native-community/datetimepicker';
 import { useBottomTabBarHeight } from '@react-navigation/bottom-tabs';
 import { useHeaderHeight } from '@react-navigation/elements';
@@ -33,6 +34,7 @@ import { MISSION_TIME_SLOTS } from '@/lib/mission-time-slots';
 import { RECURRENCE_BATCH_INITIAL } from '@/lib/recurrence-extension';
 import { useAppStore } from '@/store/app-store';
 import type {
+  AssociationMemberPreview,
   Mission,
   MissionVisibility,
   MissionVolunteerGender,
@@ -134,6 +136,13 @@ function timeToMinutes(hhmm: string): number | null {
  * Même date ISO : toute paire d’horaires valide est acceptée — si fin ≤ début à l’horloge,
  * la fin est le lendemain (créneau à cheval sur minuit), aligné avec {@link getEndTimeSlotOptions}.
  */
+function associationMemberRowLabel(m: AssociationMemberPreview): string {
+  const u = m.username?.trim();
+  if (u) return `@${u}`;
+  const name = `${m.firstName} ${m.lastName}`.trim();
+  return name || 'Membre';
+}
+
 function timesConsistentWithDates(
   startIso: string,
   endIso: string,
@@ -258,6 +267,9 @@ export default function PublishScreen() {
 
   const addMission = useAppStore((s) => s.addMission);
   const addMissions = useAppStore((s) => s.addMissions);
+  const fetchAssociationMembers = useAppStore(
+    (s) => s.fetchAssociationMembers
+  );
   const updateMission = useAppStore((s) => s.updateMission);
   const deleteMission = useAppStore((s) => s.deleteMission);
   const deleteMissionsByRecurrenceGroup = useAppStore(
@@ -307,6 +319,14 @@ export default function PublishScreen() {
   const [volunteerGender, setVolunteerGender] =
     useState<MissionVolunteerGender>('mixte');
   const [membersOnlyMission, setMembersOnlyMission] = useState(false);
+  const [assocMembersPick, setAssocMembersPick] = useState<
+    AssociationMemberPreview[]
+  >([]);
+  const [assocMembersPickLoading, setAssocMembersPickLoading] =
+    useState(false);
+  const [preEnrolledMemberIds, setPreEnrolledMemberIds] = useState<string[]>(
+    []
+  );
   const [description, setDescription] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [deleteLoading, setDeleteLoading] = useState<
@@ -338,6 +358,7 @@ export default function PublishScreen() {
     setVolunteers('');
     setVolunteerGender('mixte');
     setMembersOnlyMission(false);
+    setPreEnrolledMemberIds([]);
     setDescription('');
     setRecurrence('none');
     setRecurrenceWeekday(null);
@@ -540,6 +561,23 @@ export default function PublishScreen() {
         resetAfterEditSession();
       }
     }, [editId, resetAfterEditSession])
+  );
+
+  useFocusEffect(
+    useCallback(() => {
+      if (currentUser?.role !== 'association' || isEditMode) return;
+      let alive = true;
+      void (async () => {
+        setAssocMembersPickLoading(true);
+        const list = await fetchAssociationMembers();
+        if (!alive) return;
+        setAssocMembersPick(list);
+        setAssocMembersPickLoading(false);
+      })();
+      return () => {
+        alive = false;
+      };
+    }, [currentUser?.role, isEditMode, fetchAssociationMembers])
   );
 
   const needsEndDate = recurrence !== 'none';
@@ -949,6 +987,17 @@ export default function PublishScreen() {
       }
     }
 
+    const volunteerSlots = parseInt(volunteers, 10) || 1;
+    const preEnrolledPayload =
+      currentUser?.role === 'association' ? preEnrolledMemberIds : [];
+    if (preEnrolledPayload.length > volunteerSlots) {
+      Alert.alert(
+        'Trop de membres sélectionnés',
+        `Tu as indiqué ${volunteerSlots} place${volunteerSlots > 1 ? 's' : ''} et sélectionné ${preEnrolledPayload.length} membre${preEnrolledPayload.length > 1 ? 's' : ''} à inscrire d'office. Augmente le nombre de bénévoles recherchés ou décoche des membres.`
+      );
+      return;
+    }
+
     setSubmitting(true);
 
     if (dates.length === 1) {
@@ -967,11 +1016,13 @@ export default function PublishScreen() {
         endTime,
         moment,
         distance: 0,
-        volunteersNeeded: parseInt(volunteers, 10) || 1,
+        volunteersNeeded: volunteerSlots,
         volunteerGender,
         visibility: (membersOnlyMission
           ? 'members_only'
           : 'public') as MissionVisibility,
+        preEnrolledMemberIds:
+          preEnrolledPayload.length > 0 ? preEnrolledPayload : undefined,
       });
       setSubmitting(false);
 
@@ -1001,9 +1052,11 @@ export default function PublishScreen() {
           endTime,
           moment,
           distance: 0,
-          volunteersNeeded: parseInt(volunteers, 10) || 1,
+          volunteersNeeded: volunteerSlots,
           volunteerGender,
           visibility: vis,
+          preEnrolledMemberIds:
+            preEnrolledPayload.length > 0 ? preEnrolledPayload : undefined,
         };
       });
 
@@ -1496,6 +1549,76 @@ export default function PublishScreen() {
             />
           </View>
         </View>
+
+        {!isEditMode && currentUser?.role === 'association' ? (
+          <View style={styles.field}>
+            <Text style={styles.label}>Inscrire d&apos;office des membres</Text>
+            <Text style={styles.switchHint}>
+              Ils sont ajoutés comme bénévoles déjà acceptés sur chaque date
+              publiée. Ne pas dépasser le nombre de places indiqué plus haut.
+            </Text>
+            {volunteerGender !== 'mixte' ? (
+              <Text style={styles.preEnrollGenderHint}>
+                Seuls les membres dont le profil correspond à «{' '}
+                {volunteerGender === 'hommes' ? 'Hommes' : 'Femmes'} » seront
+                acceptés.
+              </Text>
+            ) : null}
+            {assocMembersPickLoading ? (
+              <ActivityIndicator
+                style={styles.assocMembersPickLoader}
+                color="#6366F1"
+              />
+            ) : assocMembersPick.length === 0 ? (
+              <Text style={styles.assocMembersPickEmpty}>
+                Aucun membre enregistré. Tu peux en ajouter depuis Paramètres,
+                rubrique Membres.
+              </Text>
+            ) : (
+              <View style={styles.assocMembersPickList}>
+                {assocMembersPick.map((m) => {
+                  const selected = preEnrolledMemberIds.includes(
+                    m.volunteerId
+                  );
+                  return (
+                    <TouchableOpacity
+                      key={m.volunteerId}
+                      style={[
+                        styles.assocMemberPickRow,
+                        selected && styles.assocMemberPickRowSelected,
+                      ]}
+                      onPress={() => {
+                        setPreEnrolledMemberIds((prev) =>
+                          prev.includes(m.volunteerId)
+                            ? prev.filter((id) => id !== m.volunteerId)
+                            : [...prev, m.volunteerId]
+                        );
+                      }}
+                      activeOpacity={0.7}
+                    >
+                      <Ionicons
+                        name={
+                          selected ? 'checkbox' : 'square-outline'
+                        }
+                        size={22}
+                        color={selected ? '#6366F1' : '#9CA3AF'}
+                      />
+                      <Text
+                        style={[
+                          styles.assocMemberPickLabel,
+                          selected && styles.assocMemberPickLabelSelected,
+                        ]}
+                        numberOfLines={1}
+                      >
+                        {associationMemberRowLabel(m)}
+                      </Text>
+                    </TouchableOpacity>
+                  );
+                })}
+              </View>
+            )}
+          </View>
+        ) : null}
       </View>
 
       <View
@@ -2066,5 +2189,48 @@ const styles = StyleSheet.create({
     color: '#ffffff',
     fontSize: 16,
     fontWeight: '600',
+  },
+  preEnrollGenderHint: {
+    fontSize: 13,
+    color: '#4B5563',
+    marginBottom: 10,
+    lineHeight: 18,
+  },
+  assocMembersPickLoader: {
+    marginVertical: 12,
+  },
+  assocMembersPickEmpty: {
+    fontSize: 14,
+    color: '#6B7280',
+    lineHeight: 20,
+    marginTop: 4,
+  },
+  assocMembersPickList: {
+    marginTop: 6,
+    gap: 8,
+  },
+  assocMemberPickRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+    paddingVertical: 12,
+    paddingHorizontal: 14,
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: '#E5E7EB',
+    backgroundColor: '#FAFAFA',
+  },
+  assocMemberPickRowSelected: {
+    borderColor: '#A5B4FC',
+    backgroundColor: '#EEF2FF',
+  },
+  assocMemberPickLabel: {
+    flex: 1,
+    fontSize: 16,
+    color: '#374151',
+  },
+  assocMemberPickLabelSelected: {
+    fontWeight: '600',
+    color: '#312E81',
   },
 });

@@ -19,6 +19,7 @@ import {
 } from '@/lib/mission-date';
 import { volunteerMatchesMissionGender } from '@/lib/mission-gender';
 import { volunteerMissionCountryMatchesUser } from '@/lib/mission-volunteer-visibility';
+import { getEmailRedirectUrl } from '@/lib/auth-deep-link';
 import { supabase } from '@/lib/supabase';
 import { isValidUsernameFormat, normalizeUsername } from '@/lib/validation';
 import { volunteerLabelForAssociation } from '@/lib/volunteer-public-name';
@@ -36,6 +37,7 @@ import type {
   CandidatureWithMission,
   Message,
   Mission,
+  MissionCreateInput,
   User,
   UserGender,
   UserRole,
@@ -177,6 +179,127 @@ function mapCandidature(row: Record<string, unknown>): Candidature {
   };
 }
 
+type EnrollMembersResult = { ok: true } | { ok: false; error: string };
+
+async function softDeleteMissionsForRollback(
+  missionIds: string[],
+  associationId: string
+): Promise<void> {
+  if (missionIds.length === 0) return;
+  const now = new Date().toISOString();
+  await supabase
+    .from('missions')
+    .update({ deleted_at: now })
+    .in('id', missionIds)
+    .eq('association_id', associationId);
+}
+
+/**
+ * Inscrit des membres comme candidatures déjà acceptées sur une ou plusieurs missions.
+ * Vérifie place dans `volunteersNeeded`, appartenance à `association_members` et genre mission.
+ */
+async function enrollAssociationMembersAsAccepted(params: {
+  associationId: string;
+  missionIds: string[];
+  volunteerIds: string[];
+  volunteerGender: Mission['volunteerGender'];
+  volunteersNeeded: number;
+}): Promise<EnrollMembersResult> {
+  const unique = [...new Set(params.volunteerIds.map((id) => id.trim()).filter(Boolean))];
+  if (unique.length === 0) return { ok: true };
+
+  if (unique.length > params.volunteersNeeded) {
+    return {
+      ok: false,
+      error: `Tu ne peux pas inscrire plus de membres (${unique.length}) que de places (${params.volunteersNeeded}). Augmente le nombre de bénévoles recherchés ou décoche des membres.`,
+    };
+  }
+
+  const { data: memberRows, error: memErr } = await supabase
+    .from('association_members')
+    .select('volunteer_id')
+    .eq('association_id', params.associationId)
+    .in('volunteer_id', unique);
+
+  if (memErr) {
+    return { ok: false, error: memErr.message };
+  }
+  const allowed = new Set(
+    (memberRows ?? []).map((r) => r.volunteer_id as string)
+  );
+  for (const id of unique) {
+    if (!allowed.has(id)) {
+      return {
+        ok: false,
+        error:
+          'Un ou plusieurs bénévoles sélectionnés ne font pas partie des membres de ton association.',
+      };
+    }
+  }
+
+  const { data: profileRows, error: pErr } = await supabase
+    .from('profiles')
+    .select(
+      'id, username, first_name, last_name, gender, volunteer_public_name_mode, role, phone, email, association_name, siret, association_address, association_postal_code, association_city, user_address, user_postal_code, user_city, address_scope, user_country, association_country'
+    )
+    .in('id', unique);
+
+  if (pErr) {
+    return { ok: false, error: pErr.message };
+  }
+
+  const byId = new Map(
+    (profileRows ?? []).map((row) => [
+      row.id as string,
+      mapProfile(row as Record<string, unknown>),
+    ])
+  );
+
+  const genderProbe: Pick<Mission, 'volunteerGender'> = {
+    volunteerGender: params.volunteerGender,
+  };
+
+  for (const id of unique) {
+    const u = byId.get(id);
+    if (!u || u.role !== 'benevole') {
+      return {
+        ok: false,
+        error: 'Profil bénévole introuvable pour un membre sélectionné.',
+      };
+    }
+    if (!volunteerMatchesMissionGender(u.gender, genderProbe as Mission)) {
+      return {
+        ok: false,
+        error: `${volunteerLabelForAssociation(u)} ne correspond pas au genre demandé pour cette mission (ou choisis « Non précisé »).`,
+      };
+    }
+  }
+
+  const candidatureRows: Record<string, unknown>[] = [];
+  for (const missionId of params.missionIds) {
+    for (const id of unique) {
+      const u = byId.get(id)!;
+      candidatureRows.push({
+        mission_id: missionId,
+        volunteer_id: id,
+        volunteer_name: volunteerLabelForAssociation(u),
+        volunteer_phone: u.phone || '',
+        volunteer_message: '',
+        status: 'acceptee',
+      });
+    }
+  }
+
+  const { error: insErr } = await supabase
+    .from('candidatures')
+    .insert(candidatureRows);
+
+  if (insErr) {
+    return { ok: false, error: insErr.message };
+  }
+  return { ok: true };
+}
+
 function mapProfile(
   row: Record<string, unknown>,
   email?: string
@@ -238,6 +361,15 @@ function mapMessage(row: Record<string, unknown>): Message {
   };
 }
 
+type RegisterResult =
+  | { success: true }
+  | { success: true; needsEmailVerification: true; email: string }
+  | { success: false; error: string };
+
+type LoginResult =
+  | { success: true }
+  | { success: false; error: string; needsEmailVerification?: boolean };
+
 // ─── Interface du store ────────────────────────────────────────────────────
 
 interface AppState {
@@ -286,7 +418,10 @@ interface AppState {
     gender?: UserGender;
     /** Bénévole : nom légal ou pseudo visible par les associations (défaut app : pseudo). */
     volunteerPublicNameMode?: VolunteerPublicNameMode;
-  }) => Promise<{ success: boolean; error?: string }>;
+  }) => Promise<RegisterResult>;
+  resendSignupVerificationEmail: (
+    email: string
+  ) => Promise<{ success: boolean; error?: string }>;
   checkUsernameAvailable: (
     username: string,
     excludeUserId?: string | null
@@ -311,10 +446,7 @@ interface AppState {
     userCountry?: string;
     associationCountry?: string;
   }) => Promise<{ success: boolean; error?: string }>;
-  login: (
-    email: string,
-    password: string
-  ) => Promise<{ success: boolean; error?: string }>;
+  login: (email: string, password: string) => Promise<LoginResult>;
   logout: () => Promise<void>;
   switchSpace: () => void;
 
@@ -350,16 +482,10 @@ interface AppState {
     query: string
   ) => Promise<{ id: string; username: string; firstName: string; lastName: string }[]>;
   addMission: (
-    mission: Omit<
-      Mission,
-      'id' | 'associationId' | 'associationName' | 'recurrenceGroupId'
-    >
+    mission: MissionCreateInput
   ) => Promise<{ success: boolean; error?: string }>;
   addMissions: (
-    missions: Omit<
-      Mission,
-      'id' | 'associationId' | 'associationName' | 'recurrenceGroupId'
-    >[]
+    missions: MissionCreateInput[]
   ) => Promise<{ success: boolean; error?: string; count?: number }>;
   updateMission: (
     missionId: string,
@@ -534,6 +660,7 @@ export const useAppStore = create<AppState>((set, get) => ({
           email: data.email.trim().toLowerCase(),
           password: data.password,
           options: {
+            emailRedirectTo: getEmailRedirectUrl(),
             data: {
               first_name: data.firstName.trim(),
               last_name: data.lastName.trim(),
@@ -600,11 +727,17 @@ export const useAppStore = create<AppState>((set, get) => ({
       }
 
       if (!authData.session) {
+        if (authData.user?.id) {
+          return {
+            success: true,
+            needsEmailVerification: true,
+            email: data.email.trim().toLowerCase(),
+          };
+        }
         return {
           success: false,
           error:
-            'Vérifie ta boîte mail pour confirmer ton compte, ' +
-            'ou désactive la confirmation email dans Supabase.',
+            'Inscription incomplète. Réessaie ou contacte le support si le problème persiste.',
         };
       }
 
@@ -676,6 +809,22 @@ export const useAppStore = create<AppState>((set, get) => ({
     }
   },
 
+  resendSignupVerificationEmail: async (email) => {
+    const trimmed = email.trim().toLowerCase();
+    if (!trimmed) {
+      return { success: false, error: 'Adresse e-mail manquante.' };
+    }
+    const { error } = await supabase.auth.resend({
+      type: 'signup',
+      email: trimmed,
+      options: { emailRedirectTo: getEmailRedirectUrl() },
+    });
+    if (error) {
+      return { success: false, error: error.message };
+    }
+    return { success: true };
+  },
+
   login: async (email, password) => {
     try {
       const { data: authData, error: authError } =
@@ -685,7 +834,18 @@ export const useAppStore = create<AppState>((set, get) => ({
         });
 
       if (authError) {
-        return { success: false, error: authError.message };
+        const needsEmailVerification =
+          authError.code === 'email_not_confirmed' ||
+          authError.message
+            ?.toLowerCase()
+            .includes('email not confirmed');
+        return {
+          success: false,
+          error: needsEmailVerification
+            ? 'Tu dois d’abord confirmer ton e-mail : ouvre le lien reçu après inscription, puis reconnecte-toi.'
+            : authError.message,
+          ...(needsEmailVerification ? { needsEmailVerification: true } : {}),
+        };
       }
 
       const { data: profile } = await supabase
@@ -1156,36 +1316,64 @@ export const useAppStore = create<AppState>((set, get) => ({
       };
     }
 
+    const preEnrolled =
+      user.role === 'association'
+        ? missionData.preEnrolledMemberIds ?? []
+        : [];
+
     try {
-      const { error } = await supabase.from('missions').insert({
-        title: missionData.title,
-        description: missionData.description,
-        city: missionData.city,
-        postal_code: missionData.postalCode,
-        address: missionData.address,
-        country: missionData.country.trim() || 'France',
-        date: missionData.date,
-        iso_date: missionData.isoDate,
-        day: missionData.day,
-        start_time: missionData.startTime,
-        end_time: missionData.endTime,
-        moment: missionData.moment,
-        distance: missionData.distance,
-        association_id: user.id,
-        association_name:
-          user.associationName || `${user.firstName} ${user.lastName}`,
-        volunteers_needed: missionData.volunteersNeeded,
-        recurrence_group_id: null,
-        volunteer_gender: missionData.volunteerGender,
-        visibility:
-          missionData.visibility === 'members_only'
-            ? 'members_only'
-            : 'public',
-      });
+      const { data: inserted, error } = await supabase
+        .from('missions')
+        .insert({
+          title: missionData.title,
+          description: missionData.description,
+          city: missionData.city,
+          postal_code: missionData.postalCode,
+          address: missionData.address,
+          country: missionData.country.trim() || 'France',
+          date: missionData.date,
+          iso_date: missionData.isoDate,
+          day: missionData.day,
+          start_time: missionData.startTime,
+          end_time: missionData.endTime,
+          moment: missionData.moment,
+          distance: missionData.distance,
+          association_id: user.id,
+          association_name:
+            user.associationName || `${user.firstName} ${user.lastName}`,
+          volunteers_needed: missionData.volunteersNeeded,
+          recurrence_group_id: null,
+          volunteer_gender: missionData.volunteerGender,
+          visibility:
+            missionData.visibility === 'members_only'
+              ? 'members_only'
+              : 'public',
+        })
+        .select('id')
+        .single();
 
       if (error) return { success: false, error: error.message };
+      const missionId = inserted?.id as string;
+      if (!missionId) {
+        return { success: false, error: 'Mission créée sans identifiant.' };
+      }
+
+      if (preEnrolled.length > 0) {
+        const enroll = await enrollAssociationMembersAsAccepted({
+          associationId: user.id,
+          missionIds: [missionId],
+          volunteerIds: preEnrolled,
+          volunteerGender: missionData.volunteerGender,
+          volunteersNeeded: missionData.volunteersNeeded,
+        });
+        if (!enroll.ok) {
+          await softDeleteMissionsForRollback([missionId], user.id);
+          return { success: false, error: enroll.error };
+        }
+      }
 
       await get().fetchMissions();
+      await get().fetchCandidatures();
       return { success: true };
     } catch (e: unknown) {
       const msg = e instanceof Error ? e.message : 'Erreur inconnue';
@@ -1243,10 +1431,44 @@ export const useAppStore = create<AppState>((set, get) => ({
         m.visibility === 'members_only' ? 'members_only' : 'public',
     }));
 
+    const preEnrolled =
+      user.role === 'association'
+        ? missionsData.find((m) => m.preEnrolledMemberIds?.length)
+            ?.preEnrolledMemberIds ?? []
+        : [];
+    const templateMission = missionsData[0];
+
     try {
-      const { error } = await supabase.from('missions').insert(rows);
+      const { data: insertedRows, error } = await supabase
+        .from('missions')
+        .insert(rows)
+        .select('id');
       if (error) return { success: false, error: error.message };
+
+      const missionIds = (insertedRows ?? []).map((r) => r.id as string);
+      if (missionIds.length !== rows.length) {
+        return {
+          success: false,
+          error: 'Publication interrompue : identifiants de mission manquants.',
+        };
+      }
+
+      if (preEnrolled.length > 0 && templateMission) {
+        const enroll = await enrollAssociationMembersAsAccepted({
+          associationId: user.id,
+          missionIds,
+          volunteerIds: preEnrolled,
+          volunteerGender: templateMission.volunteerGender,
+          volunteersNeeded: templateMission.volunteersNeeded,
+        });
+        if (!enroll.ok) {
+          await softDeleteMissionsForRollback(missionIds, user.id);
+          return { success: false, error: enroll.error };
+        }
+      }
+
       await get().fetchMissions();
+      await get().fetchCandidatures();
       return { success: true, count: rows.length };
     } catch (e: unknown) {
       const msg = e instanceof Error ? e.message : 'Erreur inconnue';

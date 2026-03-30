@@ -108,6 +108,17 @@ export interface Mission {
   chatRetentionWarningSentAt?: string | null;
 }
 
+/** Champs mission pour création côté client (sans id asso ni série). */
+export type MissionCreateFields = Omit<
+  Mission,
+  'id' | 'associationId' | 'associationName' | 'recurrenceGroupId'
+>;
+
+/** Payload `addMission` / `addMissions` : champs mission + membres inscrits d'office. */
+export type MissionCreateInput = MissionCreateFields & {
+  preEnrolledMemberIds?: string[];
+};
+
 // ─── Candidature (demande de participation) ────────────────────────────────
 export interface Candidature {
   id: string;

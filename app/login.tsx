@@ -1,8 +1,9 @@
-import { router } from 'expo-router';
+import { router, type Href } from 'expo-router';
 import { useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
+  Image,
   KeyboardAvoidingView,
   Platform,
   ScrollView,
@@ -34,6 +35,22 @@ export default function LoginScreen() {
 
     if (result.success) {
       router.replace('/');
+    } else if (result.needsEmailVerification) {
+      Alert.alert(
+        'E-mail non confirmé',
+        result.error ?? 'Confirme ton adresse avant de te connecter.',
+        [
+          { text: 'OK', style: 'cancel' },
+          {
+            text: 'Renvoyer le lien',
+            onPress: () =>
+              router.push({
+                pathname: '/verify-email',
+                params: { email: email.trim().toLowerCase() },
+              } as unknown as Href),
+          },
+        ]
+      );
     } else {
       Alert.alert('Erreur', result.error ?? 'Connexion impossible.');
     }
@@ -46,7 +63,13 @@ export default function LoginScreen() {
     >
       <ScrollView contentContainerStyle={styles.container}>
         <View style={styles.header}>
-          <Text style={styles.logo}>Kheir</Text>
+          <Image
+            source={require('../assets/images/kheir-wordmark-on-white.png')}
+            style={styles.logoImage}
+            resizeMode="contain"
+            accessibilityRole="header"
+            accessibilityLabel="Kheir"
+          />
           <Text style={styles.subtitle}>Connecte-toi pour continuer</Text>
         </View>
 
@@ -111,11 +134,12 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     marginBottom: 40,
   },
-  logo: {
-    fontSize: 48,
-    fontWeight: 'bold',
-    color: '#000000',
+  logoImage: {
+    width: '100%',
+    maxWidth: 280,
+    aspectRatio: 1024 / 175,
     marginBottom: 8,
+    backgroundColor: '#ffffff',
   },
   subtitle: {
     fontSize: 18,

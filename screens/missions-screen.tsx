@@ -632,7 +632,7 @@ export default function MissionsScreen({
         volunteerSortMode,
         roadDistances.kmByMissionId,
         Date.now(),
-        memberAssoSet
+        undefined
       );
     }
     return sortVolunteerMissions(
@@ -640,7 +640,7 @@ export default function MissionsScreen({
       'date',
       new Map(),
       Date.now(),
-      memberAssoSet
+      undefined
     );
   }, [
     filteredMissions,
@@ -746,9 +746,6 @@ export default function MissionsScreen({
       </Text>
       {isAssoScope ? (
         <>
-          <Text style={styles.subtitle}>
-            Les missions dont la date de fin est passée sont masquées par défaut.
-          </Text>
           <View style={styles.assoPastToggleRow}>
             <Text style={styles.assoPastToggleLabel}>
               Afficher les missions terminées

@@ -1,8 +1,11 @@
 import { Stack } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
+import * as Linking from 'expo-linking';
 import { useEffect } from 'react';
 import { Image, StyleSheet, View } from 'react-native';
 
+import { consumeSupabaseAuthUrl } from '@/lib/auth-deep-link';
+import { supabase } from '@/lib/supabase';
 import { useAppStore } from '@/store/app-store';
 
 export default function RootLayout() {
@@ -12,6 +15,38 @@ export default function RootLayout() {
   useEffect(() => {
     checkSession();
   }, []);
+
+  useEffect(() => {
+    const { data } = supabase.auth.onAuthStateChange((event) => {
+      if (
+        event === 'SIGNED_IN' ||
+        event === 'SIGNED_OUT' ||
+        event === 'USER_UPDATED'
+      ) {
+        void checkSession();
+      }
+    });
+    return () => data.subscription.unsubscribe();
+  }, [checkSession]);
+
+  useEffect(() => {
+    let alive = true;
+    const runUrl = async (url: string) => {
+      const ok = await consumeSupabaseAuthUrl(url);
+      if (alive && ok) await checkSession();
+    };
+    void (async () => {
+      const initial = await Linking.getInitialURL();
+      if (alive && initial) await runUrl(initial);
+    })();
+    const sub = Linking.addEventListener('url', (ev) => {
+      void runUrl(ev.url);
+    });
+    return () => {
+      alive = false;
+      sub.remove();
+    };
+  }, [checkSession]);
 
   if (isLoading) {
     return (
@@ -44,6 +79,10 @@ export default function RootLayout() {
         <Stack.Screen
           name="register"
           options={{ title: 'Inscription', headerShown: false }}
+        />
+        <Stack.Screen
+          name="verify-email"
+          options={{ title: 'Vérification e-mail', headerShown: false }}
         />
         <Stack.Screen
           name="(tabs)"

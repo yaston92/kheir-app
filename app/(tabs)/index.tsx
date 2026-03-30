@@ -152,9 +152,9 @@ export default function HomeScreen() {
         featuredCandidatesVolunteer,
         featuredKmById,
         nowTick,
-        memberAssoSet
+        undefined
       ),
-    [featuredCandidatesVolunteer, featuredKmById, nowTick, memberAssoSet]
+    [featuredCandidatesVolunteer, featuredKmById, nowTick]
   );
 
   const assoMissionsByDate = useMemo(() => {
@@ -251,20 +251,6 @@ export default function HomeScreen() {
         <Text style={styles.greeting}>
           Bonjour, {currentUser.firstName}
         </Text>
-      </View>
-
-      <View style={styles.spaceCard}>
-        <View style={styles.spaceInfo}>
-          <View
-            style={[
-              styles.spaceDot,
-              { backgroundColor: isVolunteer ? '#10B981' : '#6366F1' },
-            ]}
-          />
-          <Text style={styles.spaceLabel}>
-            Espace {isVolunteer ? 'Bénévole' : 'Association'}
-          </Text>
-        </View>
       </View>
 
       {isVolunteer && volunteerTodayEngagements.length > 0 ? (
@@ -453,7 +439,7 @@ const styles = StyleSheet.create({
     flexGrow: 1,
   },
   headerBanner: {
-    marginBottom: 14,
+    marginBottom: 20,
     paddingHorizontal: 4,
     alignItems: 'center',
   },
@@ -461,7 +447,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     width: '100%',
-    marginBottom: 4,
+    marginBottom: 6,
   },
   /** Même largeur que le bouton paramètres pour centrer le wordmark à l’écran. */
   headerRowSlot: {
@@ -494,41 +480,18 @@ const styles = StyleSheet.create({
   },
   greeting: {
     width: '100%',
-    maxWidth: 320,
-    marginTop: 2,
-    fontSize: 16,
-    lineHeight: 22,
-    fontWeight: '500',
-    color: '#4B5563',
+    maxWidth: 340,
+    marginTop: 4,
+    fontSize: 21,
+    lineHeight: 28,
+    fontWeight: '600',
+    color: '#111827',
+    letterSpacing: -0.2,
     textAlign: 'center',
     alignSelf: 'center',
   },
-  spaceCard: {
-    backgroundColor: '#f5f5f5',
-    borderRadius: 14,
-    padding: 16,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    marginBottom: 8,
-  },
-  spaceInfo: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-  },
-  spaceDot: {
-    width: 10,
-    height: 10,
-    borderRadius: 5,
-  },
-  spaceLabel: {
-    fontSize: 16,
-    fontWeight: '700',
-    color: '#000000',
-  },
   preview: {
-    marginTop: 12,
+    marginTop: 8,
   },
   previewAfterToday: {
     marginTop: 8,
